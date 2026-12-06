@@ -33,6 +33,6 @@
     "html-minifier-terser": "^7.2.0",
     "lightningcss": "^1.33.0",
     "oxlint": "^1.88.0",
-    "terser": "^5.51.2"
+    "terser": "^5.51.4"
   }
 }
