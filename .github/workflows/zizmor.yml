@@ -46,6 +46,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+      # Dependabot's pre-commit ecosystem moves the hook's rev and cannot see a
+      # version written in this file, so the hook is the only place it is set.
+      - name: Read the zizmor version the hook pins
+        id: hook
+        run: |
+          set -euo pipefail
+          version=$(awk '
+            $1 == "-" && $2 == "repo:" { hook = ($3 == "https://github.com/zizmorcore/zizmor-pre-commit") }
+            hook && $1 == "rev:" { sub(/^v/, "", $2); print $2; exit }
+          ' .pre-commit-config.yaml)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::no zizmor-pre-commit rev of the form vX.Y.Z in .pre-commit-config.yaml" >&2
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      # The action installs only the zizmor versions it ships a lockfile for, so
+      # a hook rev released after the pinned action fails here with "Unknown
+      # version" until the action is moved as well.
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
-          version: "1.31.1"
+          version: ${{ steps.hook.outputs.version }}
