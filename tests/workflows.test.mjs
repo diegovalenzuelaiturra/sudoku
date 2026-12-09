@@ -15,29 +15,51 @@ const hookRev = (config) => {
   return found[1];
 };
 
-const workflowVersion = (workflow) => {
+const ZIZMOR_WORKFLOW = '.github/workflows/zizmor.yml';
+
+const versionStep = (workflow) => {
   const input =
-    /uses:\s*zizmorcore\/zizmor-action@[\da-f]{40}[^\n]*\n\s*with:\s*\n\s*version:\s*"([\d.]+)"/u;
+    /uses:\s*zizmorcore\/zizmor-action@[\da-f]{40}[^\n]*\n\s*with:\s*\n\s*version:\s*\$\{\{\s*steps\.([\w-]+)\.outputs\.version\s*\}\}[ \t]*\n/u;
   const found = workflow.match(input);
-  assert.ok(found, 'no zizmor-action step with a version input in zizmor.yml');
-  return found[1];
+  assert.ok(
+    found,
+    `the zizmor-action step in ${ZIZMOR_WORKFLOW} does not take its version from a step output`,
+  );
+  const id = found[1];
+  const step = workflow
+    .slice(0, found.index)
+    .split(/\n {6}- /u)
+    .find((block) => new RegExp(`\\n {8}id: ${id}[ \\t]*\\n`, 'u').test(block));
+  assert.ok(step, `no step with id ${id} runs before zizmor-action in ${ZIZMOR_WORKFLOW}`);
+  return step;
 };
 
-test('the zizmor the workflow runs is the one the hook pins', () => {
-  const rev = hookRev(read('.pre-commit-config.yaml'));
-  const version = workflowVersion(read('.github/workflows/zizmor.yml'));
+test('the zizmor the workflow runs is read from the hook, never written twice', () => {
+  const workflow = read(ZIZMOR_WORKFLOW);
+  const step = versionStep(workflow);
 
-  assert.equal(
-    version,
-    rev,
-    `zizmor.yml runs ${version} and .pre-commit-config.yaml pins v${rev}. ` +
-      'Move both or neither: the hook and the required check have to agree.',
+  assert.match(step, /\.pre-commit-config\.yaml/u, 'the version step does not read the hook');
+  assert.match(step, /zizmorcore\/zizmor-pre-commit/u, 'the version step names no zizmor hook');
+  assert.doesNotMatch(
+    workflow,
+    /\bversion:\s*["']?v?\d/u,
+    `${ZIZMOR_WORKFLOW} writes a zizmor version of its own. Dependabot moves the hook and ` +
+      'never this file, so a second copy is a pull request that can never pass.',
   );
 });
 
-test('both zizmor versions are still readable where this suite looks for them', () => {
-  assert.match(read('.pre-commit-config.yaml'), /zizmorcore\/zizmor-pre-commit/u);
-  assert.match(read('.github/workflows/zizmor.yml'), /zizmorcore\/zizmor-action@[\da-f]{40}/u);
+test('the hook rev is still a release tag the workflow can read', () => {
+  assert.match(hookRev(read('.pre-commit-config.yaml')), /^\d+\.\d+\.\d+$/u);
+  assert.match(read(ZIZMOR_WORKFLOW), /zizmorcore\/zizmor-action@[\da-f]{40}/u);
+});
+
+test('ci.yml runs on a push to main, so a release merge commit has Test and Lint', () => {
+  assert.match(
+    read('.github/workflows/ci.yml'),
+    /\n {2}push:\n {4}branches: \[main\]/u,
+    'ci.yml does not run on a push to main, and the development ruleset requires Test and ' +
+      'Lint. The fast forward after a release waits for checks that commit never gets.',
+  );
 });
 
 const gating = {
