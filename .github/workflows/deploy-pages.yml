@@ -12,9 +12,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  playwright:
+    # jobs.<job_id>.container.image can read the needs context but no step of
+    # its own job, so the version has to come from a job that runs first.
+    name: Playwright version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: read
+        uses: ./.github/actions/playwright-version
+
   verify:
     name: Verify
+    needs: playwright
     runs-on: ubuntu-26.04
+    # The same image and options as the Test job in ci.yml, for the reasons
+    # given there: the browsers' system packages came from apt against the
+    # runner's mirror, and the image ships them and the browsers already.
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.playwright.outputs.version }}-noble
+      options: --user 1001 --ipc=host
     permissions:
       contents: read
     outputs:
@@ -44,13 +69,8 @@ jobs:
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm test
 
-      - name: Install browsers for Playwright
-        id: browsers
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npx playwright install --with-deps chromium webkit
-
       - name: Run Playwright tests
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test:e2e
 
       - name: Build the artifact
