@@ -792,6 +792,13 @@ const nearTheEnd = (page, { leave, noted }) =>
     { keep: leave, mark: noted },
   );
 
+const settleOffer = (n) =>
+  n === 1
+    ? 'Confirmar 1 casilla que ya tiene una sola nota'
+    : `Confirmar ${n} casillas que ya tienen una sola nota`;
+
+const settledAnnouncement = (n) => (n === 1 ? 'Confirmada 1 casilla' : `Confirmadas ${n} casillas`);
+
 test('the offer to confirm single notes appears only when it has work', async ({ page }) => {
   await startGame(page);
 
@@ -801,9 +808,16 @@ test('the offer to confirm single notes appears only when it has work', async ({
   expect(settleable.length, 'the fixture left nothing to confirm').toBeGreaterThan(0);
   await expect(page.locator('#settleBtn')).toBeVisible();
   await expect(page.locator('#settleCount')).toHaveText(String(settleable.length));
-  await expect(page.locator('#settleBtn')).toHaveAccessibleName(
-    `Confirmar ${settleable.length} casillas que ya tienen una sola nota`,
-  );
+  await expect(page.locator('#settleBtn')).toHaveAccessibleName(settleOffer(settleable.length));
+});
+
+test('the offer to confirm a single cell is named in the singular', async ({ page }) => {
+  await startGame(page);
+
+  const { settleable } = await nearTheEnd(page, { leave: 1, noted: 1 });
+  expect(settleable, 'the last empty cell should have exactly one candidate').toHaveLength(1);
+  await expect(page.locator('#settleCount')).toHaveText('1');
+  await expect(page.locator('#settleBtn')).toHaveAccessibleName(settleOffer(1));
 });
 
 test('confirming fills the cells, costs nothing, and one undo takes the batch back', async ({
@@ -829,9 +843,7 @@ test('confirming fills the cells, costs nothing, and one undo takes the batch ba
   expect(after.mistakes, 'confirming counted an error').toBe(0);
   expect(after.hints, 'confirming was charged as a hint').toBe(0);
 
-  const said =
-    settleable.length === 1 ? 'Confirmada 1 casilla' : `Confirmadas ${settleable.length} casillas`;
-  await expect(page.locator('#srStatus')).toContainText(said);
+  await expect(page.locator('#srStatus')).toContainText(settledAnnouncement(settleable.length));
 
   await page.locator('#undoBtn').click();
   const undone = await page.evaluate(
