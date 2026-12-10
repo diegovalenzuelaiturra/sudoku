@@ -13,13 +13,50 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  playwright:
+    # jobs.<job_id>.container.image can read the needs context but no step of
+    # its own job, so the version has to come from a job that runs first.
+    name: Playwright version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: read
+        uses: ./.github/actions/playwright-version
+
   test:
     # The "main protection" and "development protection" rulesets both require
     # this check by name. Renaming it blocks every PR until the required status
     # check in each of them is updated to match, so change all three together or
     # not at all.
     name: Test
+    needs: playwright
+    # A job skipped because a job it needs failed reports success, and a
+    # required check accepts that. Running anyway turns an unreadable version
+    # into an image that cannot be pulled, which fails this check instead.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
+    # Installing the browsers' system packages on the runner is apt against the
+    # runner image's Ubuntu mirror, and Playwright documents those packages as
+    # not cacheable. On runner image 20261129.15.1 that mirror served 177 MB at
+    # about 90 KB/s and held the step for over fifteen minutes. The image ships
+    # the system packages and the browsers already.
+    #
+    # --user 1001 is the hosted runner's own user, which owns the workspace,
+    # tool cache and temp directories GitHub mounts into the container, and is
+    # what Playwright's GitHub Actions example passes. --ipc=host is Playwright's
+    # Docker advice for Chromium, which can otherwise run out of shared memory
+    # and crash.
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.playwright.outputs.version }}-noble
+      options: --user 1001 --ipc=host
     timeout-minutes: 20
     permissions:
       contents: read
@@ -49,13 +86,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test:coverage
 
-      - name: Install browsers for Playwright
-        id: browsers
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: npx playwright install --with-deps chromium webkit
-
       - name: Run Playwright tests
-        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run test:e2e
 
   lint:
