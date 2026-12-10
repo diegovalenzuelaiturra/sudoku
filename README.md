@@ -10,7 +10,7 @@ board, grades it by solving it without ever guessing, and adjusts until the
 grade matches. The clue count moves to get there, so it is not advertised.
 
 The search is allowed to miss: the pares tier is a narrow band and it lands
-beside it about one board in seven. What it will not do is lie about it. The end
+beside it about one board in eight. What it will not do is lie about it. The end
 of game summary reports the grade the board was measured at, along with the seed
 it was built from, and feeding that seed back rebuilds exactly the same puzzle.
 
