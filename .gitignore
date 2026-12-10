@@ -4,3 +4,4 @@ lighthouse-report.json
 .lighthouse/
 test-results/
 playwright-report/
+.claude/
