@@ -1,0 +1,28 @@
+name: Playwright version
+description: Reads the playwright-core version package-lock.json resolves, the one the Playwright image of the same tag carries browsers for.
+
+# The image's browsers are the revisions of the playwright-core it was built
+# from, and Playwright looks only for the revisions its own version pins, so a
+# tag one release off finds no browser at all.
+#
+# Dependabot moves @playwright/test in package.json and the lockfile, and it
+# cannot see a version written inside a workflow, so the lockfile is the only
+# place the tag is set.
+outputs:
+  version:
+    description: The playwright-core version in package-lock.json, as X.Y.Z.
+    value: ${{ steps.read.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - id: read
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=$(jq --raw-output '.packages["node_modules/playwright-core"].version // empty' package-lock.json)
+        if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::package-lock.json resolves no playwright-core of the form X.Y.Z" >&2
+          exit 1
+        fi
+        echo "version=${version}" >> "$GITHUB_OUTPUT"

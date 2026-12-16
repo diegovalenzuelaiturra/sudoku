@@ -191,3 +191,115 @@ test('the npm pin is written once, as a version and its registry integrity', () 
       'computes from the tarball to compare against',
   );
 });
+
+const WORKFLOWS = join(root, '.github', 'workflows');
+const VERSION_ACTION = '.github/actions/playwright-version/action.yml';
+const PLAYWRIGHT_IMAGE =
+  /^ {4}container:\n {6}image: mcr\.microsoft\.com\/playwright:v\$\{\{ needs\.([\w-]+)\.outputs\.version \}\}-noble\n/mu;
+
+const jobsOf = (yaml, file) => {
+  const start = yaml.indexOf('\njobs:\n');
+  assert.ok(start !== -1, `${file} has no jobs`);
+  const body = yaml.slice(start + '\njobs:\n'.length);
+  const heads = [...body.matchAll(/^ {2}([\w-]+):\n/gmu)];
+  return new Map(
+    heads.map((head, i) => [head[1], body.slice(head.index, heads[i + 1]?.index ?? body.length)]),
+  );
+};
+
+const needsOf = (job) => {
+  const found = job.match(/^ {4}needs: (?:\[([^\]\n]*)\]|([\w-]+))[ \t]*$/mu);
+  if (!found) {
+    return [];
+  }
+  return (found[1] ?? found[2]).split(',').map((need) => need.trim());
+};
+
+const e2eJobs = () =>
+  readdirSync(WORKFLOWS).flatMap((file) => {
+    const jobs = jobsOf(readFileSync(join(WORKFLOWS, file), 'utf8'), file);
+    return [...jobs]
+      .filter(([, job]) => /\bnpm run test:e2e\b/u.test(job))
+      .map(([id, job]) => ({ file, id, job, jobs }));
+  });
+
+test('no workflow installs browsers or their system packages on the runner', () => {
+  for (const file of readdirSync(WORKFLOWS)) {
+    assert.doesNotMatch(
+      readFileSync(join(WORKFLOWS, file), 'utf8'),
+      /playwright install/u,
+      `${file} runs playwright install. Its --with-deps half is apt against the runner's ` +
+        'mirror, which has hung a job for over fifteen minutes; the Playwright image ships ' +
+        'both the system packages and the browsers.',
+    );
+  }
+});
+
+test('every job that runs the e2e tests runs in the Playwright image the lockfile names', () => {
+  const found = e2eJobs();
+  assert.ok(found.length > 0, 'no job in .github/workflows runs npm run test:e2e');
+
+  for (const { file, id, job, jobs } of found) {
+    const image = job.match(PLAYWRIGHT_IMAGE);
+    assert.ok(
+      image,
+      `job ${id} in ${file} runs the e2e tests outside mcr.microsoft.com/playwright, or names ` +
+        'its tag by hand. A tag that is not read from package-lock.json misses every ' +
+        'Dependabot bump of @playwright/test, and the browsers in the image stop matching.',
+    );
+    const source = image[1];
+    assert.ok(
+      needsOf(job).includes(source),
+      `job ${id} in ${file} reads needs.${source} without needing it`,
+    );
+    const reader = jobs.get(source);
+    assert.ok(reader, `${file} has no job ${source} for ${id} to read the version from`);
+    const step = reader.match(
+      /^ {6}- id: ([\w-]+)\n {8}uses: \.\/\.github\/actions\/playwright-version[ \t]*$/mu,
+    );
+    assert.ok(step, `job ${source} in ${file} does not call ./${VERSION_ACTION}`);
+    assert.match(
+      reader,
+      new RegExp(
+        `^ {4}outputs:\\n {6}version: \\$\\{\\{ steps\\.${step[1]}\\.outputs\\.version \\}\\}$`,
+        'mu',
+      ),
+      `job ${source} in ${file} does not publish the version its ${step[1]} step read`,
+    );
+  }
+});
+
+test('the required Test job runs even when the version it needs could not be read', () => {
+  const job = jobsOf(read('.github/workflows/ci.yml'), 'ci.yml').get('test');
+  assert.ok(job, 'ci.yml has no test job');
+  assert.ok(needsOf(job).length > 0, 'the test job no longer needs the version job');
+  assert.match(
+    job,
+    /^ {4}if: \$\{\{ !cancelled\(\) \}\}$/mu,
+    'a job skipped because a job it needs failed reports success, and the rulesets accept that ' +
+      'for Test, so a lockfile the version job cannot read would merge untested.',
+  );
+});
+
+test('the version the image is chosen by is read from the lockfile and checked', () => {
+  const action = read(VERSION_ACTION);
+  assert.match(action, /package-lock\.json/u);
+  assert.match(action, /node_modules\/playwright-core/u);
+  assert.match(
+    action,
+    /\^\[0-9\]\+\\\.\[0-9\]\+\\\.\[0-9\]\+\$/u,
+    `${VERSION_ACTION} does not hold the version to X.Y.Z before it becomes an image tag`,
+  );
+});
+
+test('the lockfile resolves one Playwright version, which the image tag is read from', () => {
+  const { packages } = JSON.parse(read('package-lock.json'));
+  const core = packages['node_modules/playwright-core']?.version;
+  assert.match(String(core), /^\d+\.\d+\.\d+$/u);
+  assert.equal(
+    packages['node_modules/@playwright/test']?.version,
+    core,
+    '@playwright/test, which Dependabot moves, and playwright-core, whose browsers the image ' +
+      'carries, resolve to different versions',
+  );
+});
