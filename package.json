@@ -19,7 +19,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
-    "@cspell/dict-es-es": "^3.0.9",
+    "@cspell/dict-es-es": "^3.0.10",
     "@eslint/css": "^2.0.1",
     "@eslint/js": "^10.0.1",
     "@html-eslint/eslint-plugin": "^0.70.0",
